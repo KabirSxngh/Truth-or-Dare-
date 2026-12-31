@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Double Bottle Spinner</title>
+<meta name="claude:search" content="Two spinning bottle wheels for playing Truth or Dare on Discord. Spin to pick a Victim and a Giver, then copy the pair into chat. Dark, Discord-style, with a three-strike pity rule.">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<style>
+:root{color-scheme:dark;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+body{background:#1e1f22;color:#f2f3f5;font-family:"gg sans",system-ui,sans-serif}
+.btn{background:#383a40;border-radius:8px;padding:8px 12px;font-weight:600}.btn:hover{background:#4e5058}
+.pri{background:#5865f2}.pri:hover{background:#4752c4}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid #949cf7;outline-offset:2px}
+input:not([type=checkbox]),select,textarea{background:#1e1f22;border-radius:8px;padding:8px;width:100%}
+svg{width:min(100%,62vh);overflow:visible;cursor:pointer;touch-action:manipulation}
+svg.slow .rim{animation:glow .5s infinite alternate}
+svg.slow .rim{stroke:#f0b232}@keyframes glow{to{opacity:.4}}
+#gear{opacity:0;transition:opacity .3s}#gear:focus-visible,#gear.open,#gear.peek{opacity:1}
+@media(hover:hover){#zone:hover #gear{opacity:1}}
+.sw{appearance:none;flex:none;width:36px;height:20px;border-radius:99px;background:radial-gradient(circle at 10px,#fff 7px,#80848e 8px);cursor:pointer}.sw:checked{background:radial-gradient(circle at 26px,#fff 7px,#23a55a 8px)}
+#panel{transition:transform .3s,visibility .3s;transform:translateX(100%);visibility:hidden;padding-top:calc(env(safe-area-inset-top,0px) + 16px)}
+#panel.open{transform:none;visibility:visible}
+</style></head>
+<body class="min-h-screen flex flex-col items-center justify-center gap-5 p-4">
+<div id="zone" class="fixed top-0 right-0 p-6 z-30" style="padding-top:calc(env(safe-area-inset-top,0px) + 16px)"><button id="gear" class="btn">⚙ Settings</button></div>
+<main class="grid sm:grid-cols-2 gap-6 w-full max-w-6xl mt-14" id="stage"></main>
+<button id="both" class="btn pri text-xl !px-10 !py-4 !rounded-full shadow-2xl">Spin Both</button>
+<div class="bg-[#2b2d31] rounded-xl px-4 py-3 flex flex-wrap gap-3 items-center justify-center">
+<span id="result" aria-live="polite">Press Space or Spin Both to start</span><button id="copy" class="btn" hidden>Copy for Discord</button></div>
+
+<aside id="panel" class="fixed inset-y-0 right-0 w-80 max-w-full bg-[#2b2d31] z-40 overflow-y-auto p-4 space-y-5 shadow-2xl">
+<div class="flex justify-between items-center"><h2 class="text-lg font-bold">Settings</h2><button id="close" class="btn">Close</button></div>
+<section class="space-y-2"><h3 class="font-semibold">Players</h3><div id="list" class="space-y-1"></div>
+<div class="flex gap-2"><input id="name" placeholder="New player name" maxlength="40"><button id="add" class="btn pri">Add</button></div>
+<textarea id="bulk" rows="5" aria-label="Bulk edit, one name per line"></textarea><button id="apply" class="btn">Apply list</button></section>
+<section class="space-y-2"><label class="flex gap-2"><input type="checkbox" class="sw" id="pity"> 3-Strike Pity System</label>
+<p class="text-sm text-gray-400">After 3 turns as Victim, a player is protected for the next pick.</p><button id="reset" class="btn">Reset strikes</button></section>
+<section class="space-y-2">
+<label class="block">Chain delay<select id="delay"><option value="400">0.4s</option><option value="750">0.75s</option><option value="1200">1.2s</option><option value="1800">1.8s</option></select></label>
+<label class="flex gap-2"><input type="checkbox" id="sound"> Sound</label></section>
+<section><h3 class="font-semibold">Round history</h3><ol id="history" class="text-sm text-gray-300 space-y-1 mt-2"></ol></section>
+</aside>
+<script>
+const $=id=>document.getElementById(id), C=250, R=235, KEY='dbs-v2';
+const mk=(name,i)=>({id:Date.now()+'-'+i+Math.random(),name,on:true,s:0});
+let S={players:['Jaqiqi','Kabir','Akib','Ju-Ju','Xin','Lipton','Kira','Catherine','Zaf'].map(mk),pity:true,profile:'random',delay:'750',sound:true};
+try{Object.assign(S,JSON.parse(localStorage.getItem(KEY))||{})}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const esc=t=>t.replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const active=()=>S.players.filter(p=>p.on);
+const W={victim:{a:0},giver:{a:0}};
+let chain=null,waiting=false,history=[],ac=null;
+
+for(const k in W){const d=document.createElement('div');d.className='flex flex-col items-center';
+d.innerHTML=`<h2 class="text-2xl font-bold ${k=='victim'?'text-amber-400':'text-emerald-400'}">${k=='victim'?'Victim':'Giver'}</h2>
+<div class="h-7"><span class="badge animate-pulse bg-indigo-500 rounded-full px-3 text-sm" hidden>Up next...</span></div>
+<svg viewBox="0 0 500 500" role="button" tabindex="0" aria-label="Spin ${k} bottle"></svg>`;
+$('stage').append(d);const w=W[k];w.svg=d.querySelector('svg');w.badge=d.querySelector('.badge');
+w.svg.onclick=()=>{unlock();cancel();spin(k)};
+w.svg.onkeydown=e=>{if(e.key=='Enter'){w.svg.onclick()}};}
+
+const pt=(a,r)=>{const t=(a-90)*Math.PI/180;return `${C+r*Math.cos(t)} ${C+r*Math.sin(t)}`};
+function draw(k){const w=W[k],P=active(),n=P.length,step=360/(n||1);let defs='',body='';
+P.forEach((p,i)=>{const a0=i*step,a1=a0+step,m=a0+step/2,prot=k=='victim'&&S.pity&&!p.np&&p.s>=3;
+const attr=`id="${k}-s${i}" fill="${i%2?'#2b2d31':'#35373c'}" stroke="${prot?'#f0b232':'#1e1f22'}" stroke-width="${prot?4:2}" ${prot?'stroke-dasharray="10 7"':''}`;
+body+=n==1?`<circle cx="${C}" cy="${C}" r="${R}" ${attr}/>`:`<path d="M${C} ${C}L${pt(a0,R)}A${R} ${R} 0 0 1 ${pt(a1,R)}Z" ${attr}/>`;
+const r=R*.76,flip=n>1&&m>90&&m<270,h=n==1?150:step/2,c=n==1?0:m,big=h>90?1:0;
+defs+=`<path id="${k}-arc-${i}" fill="none" d="M${pt(flip?c+h:c-h,r)}A${r} ${r} 0 ${big} ${flip?0:1} ${pt(flip?c-h:c+h,r)}"/>`;
+const len=r*h*2*Math.PI/180-10,fs=Math.max(11,Math.min(22,len/(p.name.length*.6))),max=Math.max(2,Math.floor(len/(fs*.6))),t=p.name.length>max?p.name.slice(0,max-1)+'…':p.name;
+body+=`<text font-size="${fs}" font-weight="700" fill="#fff" dominant-baseline="middle"><textPath href="#${k}-arc-${i}" startOffset="50%" text-anchor="middle">${esc(t)}</textPath></text>`;
+if(prot)body+=`<text x="${pt(m,R*.55).split(' ')[0]}" y="${pt(m,R*.55).split(' ')[1]}" text-anchor="middle" font-size="22">🛡️</text>`;
+else if(k=='victim'&&S.pity&&!p.np)for(let j=0;j<p.s;j++){const [x,y]=pt(m+(j-(p.s-1)/2)*4,R-13).split(' ');body+=`<circle cx="${x}" cy="${y}" r="5" fill="#f0b232"/>`}});
+const col=k=='victim'?'#f0b232':'#23a55a';
+w.svg.innerHTML=`<defs>${defs}</defs>${body}<circle class="rim" cx="${C}" cy="${C}" r="${R+5}" fill="none" stroke="#5865f2" stroke-width="7"/>
+<g class="bottle" transform="rotate(${w.a} ${C} ${C})"><path d="M243 112h14v38q0 14 12 28t12 34v105q0 15-15 15h-32q-15 0-15-15V212q0-20 12-34t12-28z" fill="${col}"/><rect x="241" y="100" width="18" height="14" rx="3" fill="#f2f3f5"/><rect x="219" y="235" width="62" height="55" fill="#f2f3f5" opacity=".85"/></g>`;
+if(w.win){const i=P.findIndex(p=>p.id==w.win);light(w,k,i,true)}}
+function light(w,k,i,won){w.svg.querySelectorAll(`[id^="${k}-s"]`).forEach((e,j)=>e.style.fill=j==i?(won?(k=='victim'?'#a86f0c':'#17773f'):'#5865f2'):'')}
+
+function unlock(){try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}}
+function tick(v){if(!S.sound||!ac||ac.currentTime-(tick.t||0)<.04)return;tick.t=ac.currentTime;const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;o.type='triangle';o.frequency.value=350+Math.min(v,2000)*.35;g.gain.setValueAtTime(.12,t);g.gain.exponentialRampToValueAtTime(.001,t+.04);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.05)}
+
+const ease=t=>1-(1-t)**3;
+function spin(k,done){const w=W[k],P=active();if(P.length<2){$('result').textContent='Add or enable at least 2 players in Settings';return}
+if(w.raf)return;
+const other=W[k=='victim'?'giver':'victim'];
+let pool=k=='giver'?P.filter(p=>p.id!=W.victim.win):P.filter(p=>!(S.pity&&!p.np&&p.s>=3));
+if(!pool.length)pool=P;
+const pick=pool[Math.random()*pool.length|0],i=P.indexOf(pick),step=360/P.length;
+const from=w.a,to=from+360*(4+(Math.random()*6|0))+((i*step+step*(.2+Math.random()*.6)-from%360+360)%360);
+const dur=3500+Math.random()*3000;
+w.win=null;if(k=='victim'&&other.win==pick.id&&!other.raf){other.win=null;draw('giver')}
+$('copy').hidden=true;$('result').textContent='Spinning...';
+let t0,last=from,lt,sec=-1;
+const frame=now=>{t0??=now;const t=Math.min(1,(now-t0)/dur);
+const a=from+(to-from)*ease(t);
+const v=lt?Math.abs(a-last)/(now-lt)*1000:999;last=a;lt=now;w.a=a;
+w.svg.querySelector('.bottle').setAttribute('transform',`rotate(${a} ${C} ${C})`);
+const s=Math.floor((a%360)/step);if(s!=sec){sec=s;light(w,k,s);tick(v)}
+w.svg.classList.toggle('slow',t>.5&&v<120);
+if(t<1){w.raf=requestAnimationFrame(frame);return}
+w.raf=null;w.a=to%360;w.win=pick.id;w.svg.classList.remove('slow');
+if(k=='victim'){S.players.forEach(p=>{if(p.s>=3)p.s=0});if(S.pity&&!pick.np)pick.s++;save()}
+draw(k);finish();done&&done()};
+w.raf=requestAnimationFrame(frame)}
+
+const nameOf=k=>S.players.find(p=>p.id==W[k].win)?.name;
+function finish(){const v=nameOf('victim'),g=nameOf('giver');
+$('result').textContent=v&&g?`${g} gives ${v} a truth or dare`:v?`Victim: ${v}`:g?`Giver: ${g}`:'';
+$('copy').hidden=!(v&&g);
+if(v&&g&&!W.victim.raf&&!W.giver.raf){history.unshift(`${g} → ${v}`);$('history').innerHTML=history.slice(0,50).map(h=>`<li>${esc(h)}</li>`).join('')}}
+function cancel(){clearTimeout(chain);waiting=false;for(const k in W){const w=W[k];cancelAnimationFrame(w.raf);w.raf=null;w.badge.hidden=true;w.svg.classList.remove('slow')}}
+function spinBoth(){unlock();if(waiting||W.victim.raf||W.giver.raf)return;W.giver.win=null;draw('giver');
+if(active().length<2)return spin('victim');
+waiting=true;W.giver.badge.hidden=false;
+spin('victim',()=>{chain=setTimeout(()=>{waiting=false;W.giver.badge.hidden=true;spin('giver')},+S.delay)})}
+
+function changed(){cancel();W.victim.win=W.giver.win=null;save();draw('victim');draw('giver');list();$('copy').hidden=true;$('result').textContent='Ready to spin'}
+function list(){$('list').innerHTML='';S.players.forEach(p=>{const d=document.createElement('div');d.className='flex gap-2 items-center';
+d.innerHTML=`<label class="flex gap-2 flex-1 min-w-0"><input type="checkbox" ${p.on?'checked':''}><span class="truncate">${esc(p.name)}</span></label><label class="flex gap-1 items-center text-xs">Pity<input type="checkbox" class="sw" ${p.np?'':'checked'} ${S.pity?'':'disabled style="opacity:.4"'}></label><button class="btn !py-1">Remove</button>`;
+d.querySelector('input').onchange=e=>{p.on=e.target.checked;changed()};
+d.querySelector('.sw').onchange=e=>{p.np=!e.target.checked;p.s=0;changed()};
+d.querySelector('button').onclick=()=>{S.players=S.players.filter(x=>x!=p);changed()};$('list').append(d)});
+$('bulk').value=S.players.map(p=>p.name).join('\n')}
+$('add').onclick=()=>{const n=$('name').value.trim();if(n){S.players.push(mk(n,0));$('name').value='';changed()}};
+$('name').onkeydown=e=>{if(e.key=='Enter')$('add').click()};
+$('apply').onclick=()=>{const old=[...S.players];S.players=$('bulk').value.split('\n').map(x=>x.trim()).filter(Boolean).map((n,i)=>{const j=old.findIndex(p=>p.name==n);return j<0?mk(n,i):old.splice(j,1)[0]});changed()};
+$('reset').onclick=()=>{S.players.forEach(p=>p.s=0);changed()};
+for(const id of ['pity','sound']){$(id).checked=S[id];$(id).onchange=e=>{S[id]=e.target.checked;id=='pity'?changed():save()}}
+for(const id of ['delay']){$(id).value=S[id];$(id).onchange=e=>{S[id]=e.target.value;save()}}
+const drawer=o=>{$('panel').classList.toggle('open',o);$('gear').classList.toggle('open',o)};
+$('zone').onclick=()=>{const g=$('gear');if(matchMedia('(hover:none)').matches&&!g.classList.contains('peek')){g.classList.add('peek');setTimeout(()=>g.classList.remove('peek'),3000);return}drawer(true)};$('close').onclick=()=>drawer(false);$('both').onclick=spinBoth;
+addEventListener('keydown',e=>{if(e.key=='Escape')drawer(false);
+if(e.code=='Space'&&!e.target.closest('input,textarea,select,button')){e.preventDefault();if(!e.repeat)spinBoth()}});
+$('copy').onclick=async()=>{const text=`🍾 **Truth or Dare**\n🎯 Victim: **${nameOf('victim')}**\n🎤 Giver: **${nameOf('giver')}**`;
+let ok=true;try{await navigator.clipboard.writeText(text)}catch(e){const t=document.createElement('textarea');t.value=text;document.body.append(t);t.select();ok=document.execCommand('copy');t.remove()}
+$('copy').textContent=ok?'Copied':'Copy failed';setTimeout(()=>$('copy').textContent='Copy for Discord',1500)};
+draw('victim');draw('giver');list();
+</script></body></html>
